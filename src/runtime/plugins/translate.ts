@@ -1,209 +1,156 @@
-import { ref, readonly } from 'vue'
+import { computed, readonly, ref } from 'vue'
+import type { Ref } from 'vue'
 import { defineNuxtPlugin, useRuntimeConfig } from '#app'
+import { createGoogleTranslate, LANGUAGES } from '../core/google-translate'
+import type { ChangeDetail, TranslateApi } from '../core/google-translate'
 
-/**
- * Configuration interface for Google Translate Element
- * @interface GoogleTranslateConfig
- * @property {string} pageLanguage - The default language of the page
- * @property {string} [includedLanguages] - Comma-separated list of supported languages
- * @property {boolean} autoDisplay - Whether to automatically display the widget
- * @property {boolean} multilanguagePage - Indicates if the page has multiple languages
- * @property {string} layout - The layout style of the translate widget
- */
-interface GoogleTranslateConfig {
-  pageLanguage: string
-  includedLanguages?: string
-  autoDisplay: boolean
-  multilanguagePage: boolean
-  layout: string
+/** Runtime configuration passed from `nuxt.config.ts` into the client plugin. */
+interface PluginConfig {
+  defaultLanguage?: string
+  supportedLanguages?: string[]
+  pageLanguage?: string
+  includedLanguages?: string[]
+  excludedLanguages?: string[]
+  languages?: Record<string, string>
+  default?: string
+  system?: boolean
+  multilanguagePage?: boolean
+  layout?: 'VERTICAL' | 'SIMPLE'
+  storageKey?: string
+  loadTimeout?: number
+  pollInterval?: number
+  syncDir?: boolean
 }
 
-/**
- * Extend Window interface to include Google Translate types
- */
-declare global {
-  interface Window {
-    google?: {
-      translate?: {
-        TranslateElement: {
-          new(config: GoogleTranslateConfig, elementId: string): void
-          InlineLayout: {
-            SIMPLE: string
-            HORIZONTAL: string
-            VERTICAL: string
-          }
-        }
-      }
-    }
-    googleTranslateElementInit?: () => void
-  }
+export interface GoogleTranslatePluginApi {
+  activeLanguage: Readonly<Ref<string>>
+  supportedLanguages: Readonly<Ref<readonly string[]>>
+  isLoaded: Readonly<Ref<boolean>>
+  error: Readonly<Ref<string | null>>
+  current: Readonly<Ref<string>>
+  languageNames: Readonly<Ref<Record<string, string>>>
+  systemSupported: Readonly<Ref<boolean>>
+  setLanguage: (lang: string) => boolean
+  changeLanguage: (lang: string) => boolean
+  pageLanguage: () => boolean
+  systemLanguage: () => boolean
+  on: (fn: (detail: ChangeDetail) => void) => () => void
+  retry: () => Promise<void>
+  destroy: () => void
 }
 
 export default defineNuxtPlugin((nuxtApp) => {
   // Get configuration from Nuxt runtime config
-  const config = useRuntimeConfig()
-  const options = config.public.googleTranslate
-
+  const config = (useRuntimeConfig().public.googleTranslate || {}) as PluginConfig
   // Initialize state variables
-  const defaultLanguage = options?.defaultLanguage ?? 'en'
-  const supportedLanguages = options?.supportedLanguages ?? ['en']
-  const activeLanguage = ref(defaultLanguage)
-  // Read from googtrans cookie on init (client-side only)
-  if (import.meta.client) {
-    const cookieLang = document.cookie
-      .split('; ')
-      .find(row => row.startsWith('googtrans='))
-      ?.split('=')[1]
-      ?.split('/')[2] // gets the target language from '/en/gu'
+  const defaultLanguage = config.defaultLanguage || 'en'
+  const supported = Array.from(new Set([...(config.supportedLanguages || []), defaultLanguage]))
+  // Legacy configs treat defaultLanguage as the reset target; an explicit
+  // pageLanguage separates "original page" from "default UI language".
+  const pageLanguage = config.pageLanguage || defaultLanguage
+  const resetToPageByDefault = !config.pageLanguage
+  const included = config.includedLanguages?.length
+    ? config.includedLanguages
+    : config.supportedLanguages?.length ? supported : []
 
-    if (cookieLang && supportedLanguages.includes(cookieLang)) {
-      activeLanguage.value = cookieLang
-    }
-  }
-
+  const activeLanguage = ref(pageLanguage)
+  const current = ref(config.default || 'page')
   const isLoaded = ref(false)
+  const error = ref<string | null>(null)
+  const systemSupported = ref(false)
+  const languageNames = ref<Record<string, string>>({ ...LANGUAGES, ...(config.languages || {}) })
 
-  const deleteGoogtransCookie = () => {
-    const cookieName = 'googtrans'
-    const expiry = 'expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;'
+  let api: TranslateApi | null = null
+  const listeners = new Set<(detail: ChangeDetail) => void>()
 
-    // Delete for current domain
-    document.cookie = `${cookieName}=; ${expiry}`
+  const start = async () => {
+    if (api || !import.meta.client) return
+    error.value = null
 
-    // Delete for exact hostname
-    document.cookie = `${cookieName}=; ${expiry} domain=${window.location.hostname};`
+    try {
+      api = await createGoogleTranslate({
+        pageLanguage,
+        includedLanguages: included,
+        excludedLanguages: config.excludedLanguages || [],
+        languages: config.languages || {},
+        default: config.default || 'page',
+        system: config.system !== false,
+        multilanguagePage: config.multilanguagePage === true,
+        layout: config.layout === 'SIMPLE' ? 'SIMPLE' : 'VERTICAL',
+        storageKey: config.storageKey || 'NUXT_GOOGLE_TRANSLATE',
+        loadTimeout: config.loadTimeout || 30000,
+        pollInterval: config.pollInterval || 50,
+        syncDir: config.syncDir !== false,
+        onToast: label => console.info(`[nuxt-google-translate] Page translated to ${label}.`),
+      })
 
-    // Delete for base domain (if applicable)
-    const baseDomain = window.location.hostname.split('.').slice(-2).join('.')
-    if (baseDomain !== window.location.hostname) {
-      document.cookie = `${cookieName}=; ${expiry} domain=.${baseDomain};`
+      languageNames.value = { ...api.languages }
+      systemSupported.value = api.system.supported && api.system.enabled
+      activeLanguage.value = api.language || pageLanguage
+      current.value = api.current
+      isLoaded.value = true
+
+      api.on('change', (detail) => {
+        activeLanguage.value = detail.newLanguage
+        current.value = detail.newCurrent
+        listeners.forEach(fn => fn(detail))
+      })
+    }
+    catch (err) {
+      error.value = err instanceof Error ? err.message : String(err)
+      console.warn('[nuxt-google-translate]', error.value)
     }
   }
 
-  /**
-   * Sets the active language and updates the Google Translate widget
-   * @param {string} lang - The language code to set
-   */
   const setLanguage = (lang: string) => {
-    if (!supportedLanguages.includes(lang)) {
-      console.warn(`[nuxt-google-translate] Unsupported language: ${lang}.`)
-      return
+    const mode = resetToPageByDefault && lang === defaultLanguage ? 'page' : lang
+    if (!api) {
+      // Allow queuing a language before Google finishes loading.
+      current.value = mode
+      return false
     }
-
-    // Handle reset to default language
-    if (lang === defaultLanguage) {
-      // Clear any existing googtrans cookies to prevent issues with reloading
-      deleteGoogtransCookie()
-      // Only reload if the language was actually changed
-      if (activeLanguage.value !== defaultLanguage) {
-        location.reload()
-      }
-      activeLanguage.value = defaultLanguage
-      return
+    const changed = api.changeLanguage(mode)
+    if (changed || mode === 'page') {
+      activeLanguage.value = api.language || pageLanguage
+      current.value = api.current
     }
-
-    // For switching to a non-default language
-    if (lang !== activeLanguage.value) {
-      activeLanguage.value = lang
-      updateGoogleTranslate(lang)
-
-      // Set the googtrans cookie for the new language
-      if (import.meta.client) {
-        document.cookie = `googtrans=/en/${lang};path=/;`
-      }
-    }
+    return changed
   }
 
-  /**
-   * Updates the Google Translate widget to the specified language
-   * Only runs on client-side and when the widget is loaded
-   * @param {string} lang - The language code to update to
-   */
-  const updateGoogleTranslate = (lang: string) => {
-    if (!import.meta.client || !isLoaded.value) return
-
-    // Find the Google Translate iframe
-    const select = document.querySelector('.goog-te-combo') as HTMLSelectElement
-    if (select) {
-      select.value = lang
-      select.dispatchEvent(new Event('change'))
-    }
-  }
-
-  /**
-   * Initializes the Google Translate widget
-   */
-  const initializeGoogleTranslate = () => {
-    if (!window.google?.translate?.TranslateElement) return
-
-    new window.google.translate.TranslateElement(
-      {
-        pageLanguage: defaultLanguage,
-        includedLanguages: supportedLanguages.join(','),
-        autoDisplay: false,
-        multilanguagePage: false,
-        layout: window.google.translate.TranslateElement.InlineLayout.VERTICAL,
-      },
-      'nuxt_translate_element',
-    )
-    isLoaded.value = true
-    updateGoogleTranslate(activeLanguage.value)
-  }
-
-  /**
-   * Loads the Google Translate script dynamically
-   * Only runs once on client-side when the widget hasn't been loaded
-   */
-  const loadGoogleTranslate = () => {
-    if (!import.meta.client || isLoaded.value) return
-
-    // Ensure script hasn't been loaded before
-    if (document.querySelector('#google-translate-script')) return
-
-    // Define `googleTranslateElementInit` before loading
-    window.googleTranslateElementInit = initializeGoogleTranslate
-
-    // Already loaded?
-    if (window.google?.translate?.TranslateElement) {
-      initializeGoogleTranslate()
-      return
-    }
-
-    // Create and append script
-    const script = document.createElement('script')
-    script.id = 'google-translate-script'
-    script.src = '//translate.google.com/translate_a/element.js?cb=googleTranslateElementInit'
-    script.async = true
-    script.defer = true
-
-    script.onload = () => {
-      // console.log('[nuxt-google-translate] Google Translate script loaded successfully.')
-      initializeGoogleTranslate() // Initialize on load
-    }
-
-    script.onerror = () => {
-      console.error('[nuxt-google-translate] Failed to load Google Translate script.')
-    }
-
-    document.body.appendChild(script)
-  }
-
-  // Load Google Translate when the app is mounted (client-side only)
-  if (import.meta.client) {
-    nuxtApp.hook('app:mounted', () => {
-      loadGoogleTranslate()
-    })
-  }
-
-  // Provide the translation functionality to the app
-  return {
-    provide: {
-      googleTranslate: {
-        activeLanguage: readonly(activeLanguage),
-        supportedLanguages: readonly(supportedLanguages),
-        setLanguage,
-        isLoaded: readonly(isLoaded),
-      },
+  const pluginApi: GoogleTranslatePluginApi = {
+    activeLanguage: readonly(activeLanguage),
+    supportedLanguages: readonly(computed(() => supported)),
+    isLoaded: readonly(isLoaded),
+    error: readonly(error),
+    current: readonly(current),
+    languageNames: readonly(languageNames),
+    systemSupported: readonly(systemSupported),
+    setLanguage,
+    changeLanguage: setLanguage,
+    pageLanguage: () => setLanguage('page'),
+    systemLanguage: () => setLanguage('system'),
+    on: (fn) => {
+      listeners.add(fn)
+      return () => listeners.delete(fn)
     },
+    retry: async () => {
+      api?.destroy()
+      api = null
+      isLoaded.value = false
+      systemSupported.value = false
+      await start()
+    },
+    destroy: () => {
+      api?.destroy()
+      api = null
+      isLoaded.value = false
+      listeners.clear()
+    },
+  }
+
+  nuxtApp.hook('app:mounted', start)
+
+  return {
+    provide: { googleTranslate: pluginApi },
   }
 })

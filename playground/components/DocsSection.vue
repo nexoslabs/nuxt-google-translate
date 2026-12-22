@@ -2,41 +2,83 @@
 import { ref } from 'vue'
 import { CopyIcon, CheckIcon } from 'lucide-vue-next'
 
-const installationSteps = [
-  { step: 1, description: 'Install the package', code: 'install' },
-  { step: 2, description: 'Configure your Nuxt app', code: 'config' },
-  { step: 3, description: 'Use the components', code: 'usage' },
-  { step: 4, description: 'Restart your dev server', code: null },
-]
+type SnippetKey = 'install' | 'config' | 'usage' | 'composable'
 
-const codeSnippets = {
-  install: `npm install nuxt-google-translate`, // \n# or\nyarn add nuxt-google-translate
-  config: `// nuxt.config.js
-export default {
-  modules: [
-    'nuxt-google-translate'
-  ],
+// Split so the SFC parser does not treat this as the closing tag of <script setup>.
+const closingScriptTag = '</' + 'script>'
+
+const codeSnippets: Record<SnippetKey, string> = {
+  install: `npm install nuxt-google-translate`,
+  config: `// nuxt.config.ts
+export default defineNuxtConfig({
+  modules: ['nuxt-google-translate'],
   googleTranslate: {
     defaultLanguage: 'en',
-    supportedLanguages: ['en', 'es', 'fr', 'de', 'zh', 'ja']
-  }
-}`,
+    supportedLanguages: ['en', 'es', 'fr', 'de', 'hi', 'ja'],
+
+    // Extra options
+    pageLanguage: 'en',        // overrides <html lang>
+    default: 'page',           // 'page' | 'system' | language code
+    system: true,              // offer "My language"
+    syncDir: true,             // sync <html dir> with RTL languages
+    loadTimeout: 30000,        // ms before showing an error
+    // excludedLanguages: ['xx'],
+    // languages: { en: 'English (Original)' },
+  },
+})`,
   usage: `<template>
-  <div>
-    <!-- Initialize Google Translate -->
+  <ClientOnly>
+    <!-- Injects the hidden Google Translate widget -->
     <GoogleTranslate />
+    <!-- Accessible custom language switcher -->
+    <LanguageSelector />
+  </ClientOnly>
+</template>`,
+  composable: `<script setup lang="ts">
+import { onMounted, onUnmounted, ref } from 'vue'
+
+const {
+  activeLanguage, current, isLoaded, error,
+  setLanguage, pageLanguage, systemLanguage, on, retry,
+} = useGoogleTranslate()
+
+const history = ref<string[]>([])
+let stop = () => {}
+
+onMounted(() => {
+  stop = on(e => history.value.push(e.oldLanguage + ' → ' + e.newLanguage))
+})
+
+onUnmounted(() => stop())
+${closingScriptTag}
+
+<template>
+  <p v-if="error">{{ error }} <button @click="retry()">Retry</button></p>
+  <div v-else-if="isLoaded" class="notranslate">
+    <button @click="pageLanguage()">Original</button>
+    <button @click="systemLanguage()">My language</button>
+    <button @click="setLanguage('es')">Spanish</button>
+    <p>Active: {{ activeLanguage }} (mode: {{ current }})</p>
   </div>
-</template>
-`,
+</template>`,
 }
 
-const copiedStates = ref({
+const installationSteps: { step: number, description: string, code: SnippetKey | null }[] = [
+  { step: 1, description: 'Install the package', code: 'install' },
+  { step: 2, description: 'Configure your Nuxt app', code: 'config' },
+  { step: 3, description: 'Add the components', code: 'usage' },
+  { step: 4, description: 'Use the composable for custom controls', code: 'composable' },
+  { step: 5, description: 'Restart your dev server', code: null },
+]
+
+const copiedStates = ref<Record<SnippetKey, boolean>>({
   install: false,
   config: false,
   usage: false,
+  composable: false,
 })
 
-const copyToClipboard = async (code: keyof typeof codeSnippets) => {
+const copyToClipboard = async (code: SnippetKey) => {
   try {
     await navigator.clipboard.writeText(codeSnippets[code])
     copiedStates.value[code] = true
@@ -57,7 +99,7 @@ const copyToClipboard = async (code: keyof typeof codeSnippets) => {
   >
     <div class="installation-guide">
       <h2 id="installation-guide">
-        🛠️ Installation (Don't Worry, It's Not Rocket Science)
+        🛠️ Installation & Usage
       </h2>
       <ol>
         <li
@@ -70,13 +112,13 @@ const copyToClipboard = async (code: keyof typeof codeSnippets) => {
             v-if="step.code"
             class="code-block"
           >
-            <pre><code>{{ codeSnippets[step.code as keyof typeof codeSnippets] }}</code></pre>
+            <pre><code>{{ codeSnippets[step.code] }}</code></pre>
             <button
               class="copy-button"
-              :aria-label="copiedStates[step.code as keyof typeof copiedStates] ? 'Copied' : 'Copy to clipboard'"
-              @click="copyToClipboard(step.code as 'install' | 'config' | 'usage')"
+              :aria-label="copiedStates[step.code] ? 'Copied' : 'Copy to clipboard'"
+              @click="copyToClipboard(step.code)"
             >
-              <CopyIcon v-if="!copiedStates[step.code as keyof typeof copiedStates]" />
+              <CopyIcon v-if="!copiedStates[step.code]" />
               <CheckIcon v-else />
             </button>
           </div>
@@ -88,8 +130,10 @@ const copyToClipboard = async (code: keyof typeof codeSnippets) => {
               class="emoji"
               aria-hidden="true"
             >🎉</span>
-            <span>You're all set! <a href="https://www.nexoscreation.tech/docs/resources/google-translate">Read More
-              Documation here.</a></span>
+            <span>
+              You're all set! <a href="https://www.nexoscreation.tech/docs/resources/google-translate">Read the full
+                documentation here.</a>
+            </span>
           </div>
         </li>
       </ol>

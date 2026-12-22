@@ -11,7 +11,7 @@
     "Cache/": true,
     "Libraries/": true
   },
-  "workbench.colorTheme": "Default Dark Modern",
+  "workbench.colorTheme": "Dark Modern",
   "editor.semanticTokenColorCustomizations": {
     "rules": {
       "*.deprecated": {

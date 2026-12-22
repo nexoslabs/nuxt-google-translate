@@ -21,6 +21,8 @@
 - 🎨 Customizable styling
 - 🤩 Support 100+ Languages
 - 🔧 Configurable default language and supported languages
+- ♿ Accessible language selector with `page`/`system` modes and RTL sync
+- 🛡️ Graceful timeout, error state, retry, and clean teardown
 
 ---
 

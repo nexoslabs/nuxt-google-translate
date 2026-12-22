@@ -1,19 +1,12 @@
 export default defineNuxtConfig({
   modules: ['../src/module'],
   devtools: { enabled: true },
+  runtimeConfig: {
+    public: {
+      version: 'v1.4.0',
+    },
+  },
   compatibilityDate: '2025-01-25',
-  // nitro: {
-  //   externals: {
-  //     inline: ['lucide-vue-next'],
-  //   },
-  // },
-  // vite: {
-  //   build: {
-  //     rollupOptions: {
-  //       external: ['lucide-vue-next'],
-  //     },
-  //   },
-  // },
   googleTranslate: {
     defaultLanguage: 'en',
     supportedLanguages: [
@@ -28,5 +21,9 @@ export default defineNuxtConfig({
       'ne', 'no', 'fa', 'pl', 'pt', 'pa', 'ro', 'ru', 'sr', 'es', 'sw', 'sv', 'ta',
       'te', 'tr', 'uk', 'ur', 'vi', 'cy', 'yo', 'zu',
     ],
+    default: 'page',
+    system: true,
+    syncDir: true,
+    loadTimeout: 30000,
   },
 })

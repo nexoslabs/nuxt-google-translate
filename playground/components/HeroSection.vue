@@ -24,7 +24,7 @@ const createSlowFallingItem = (id: number): SlowFallingItem => {
   const words = ['Translate', 'Nuxt', 'Global', '世界', 'Vue', 'Hello', 'Word', 'язык', 'भाषा']
   return {
     id,
-    text: words[Math.floor(Math.random() * words.length)],
+    text: words[Math.floor(Math.random() * words.length)] ?? 'Translate',
     style: {
       top: `${Math.random() * 100}%`,
       left: `${Math.random() * 100}%`,
